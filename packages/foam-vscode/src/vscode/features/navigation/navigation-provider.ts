@@ -20,6 +20,7 @@ import { Location } from '@foam/core';
 import { fileExists, getFoamDocSelectors } from '../../services/editor';
 import { FoamTags } from '@foam/core';
 import { monitorFoamVsCodeConfig } from '../../config';
+import { chooseLinkTarget } from './link-choice';
 
 export const CONFIG_FOOTNOTES_ENABLE = 'footnotes.enable';
 
@@ -187,6 +188,27 @@ export class NavigationProvider
     if (ResourceLink.isResolvedReference(targetLink)) {
       return;
     }
+    // A short identifier shared by several same-name notes has no unique
+    // target. Preserve every candidate and ask the user which one to open;
+    // a cancelled picker navigates nowhere. Unique links keep the direct
+    // resolution below and never show a picker.
+    if (this.workspace.listLinkCandidates(targetLink).length > 1) {
+      const chosenUri = await chooseLinkTarget(
+        this.workspace,
+        resource,
+        targetLink
+      );
+      if (!chosenUri) {
+        return;
+      }
+      return [
+        this.createLocationLink(
+          targetLink,
+          chosenUri,
+          this.workspace.get(chosenUri)
+        ),
+      ];
+    }
     const uri = this.workspace.resolveLink(resource, targetLink);
     if (targetLink.type === 'external') {
       return;
@@ -228,6 +250,19 @@ export class NavigationProvider
       return;
     }
 
+    return [this.createLocationLink(targetLink, uri, targetResource)];
+  }
+
+  /**
+   * Builds the editor location for a resolved link target, mapping a
+   * `#heading`/`#^block` fragment to the range to reveal and selecting the
+   * link's inner text as the origin range.
+   */
+  private createLocationLink(
+    targetLink: ResourceLink,
+    uri: URI,
+    targetResource: Resource
+  ): vscode.LocationLink {
     const fragmentRange = resolveFragmentRange(targetResource, uri.fragment);
 
     const targetRange =
@@ -236,7 +271,7 @@ export class NavigationProvider
     const targetSelectionRange =
       fragmentRange ?? Range.createFromPosition(targetRange.start);
 
-    const result: vscode.LocationLink = {
+    return {
       originSelectionRange: new vscode.Range(
         targetLink.range.start.line,
         targetLink.range.start.character +
@@ -249,7 +284,6 @@ export class NavigationProvider
       targetRange: toVsCodeRange(targetRange),
       targetSelectionRange: toVsCodeRange(targetSelectionRange),
     };
-    return [result];
   }
 
   /**

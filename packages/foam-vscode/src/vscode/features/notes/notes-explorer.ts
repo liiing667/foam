@@ -338,8 +338,26 @@ export class NotesProvider extends FolderTreeProvider<
     const backlinks = this.graph.getBacklinks(value.uri).length;
     const counts =
       links > 0 || backlinks > 0 ? `↑${links} ↓${backlinks}` : undefined;
+    // Several notes sharing this basename are the ambiguous case: mark the
+    // duplicates in the list so the full same-name set is visible next to
+    // their folder paths.
+    const sameNameCount = this.workspace
+      .listByIdentifier(value.uri.getBasename())
+      .length;
+    const duplicateName = sameNameCount > 1;
+    if (duplicateName) {
+      item.iconPath = new vscode.ThemeIcon(
+        'warning',
+        new vscode.ThemeColor('problemsWarningIcon.foreground')
+      );
+    }
+    const duplicateLabel = duplicateName
+      ? `${sameNameCount} notes share this name`
+      : undefined;
     item.description =
-      [baseDescription, counts].filter(Boolean).join(' - ') || undefined;
+      [baseDescription, counts, duplicateLabel]
+        .filter(Boolean)
+        .join(' - ') || undefined;
     return item;
   }
 }

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { groupBy } from 'lodash';
-import { Resource } from '@foam/core';
+import { Resource, ResourceLink } from '@foam/core';
 import { toVsCodeUri } from '../vsc-utils';
 import { Range } from '@foam/core';
 import { URI } from '@foam/core';
@@ -159,6 +159,77 @@ export class ResourceRangeTreeItem extends BaseTreeItem {
     item.iconPath = ResourceRangeTreeItem.icons[variant];
 
     return item;
+  }
+}
+
+/**
+ * A sidebar node for a link whose short identifier matches several notes
+ * with the same name. The node itself carries the ambiguity state (warning
+ * icon, the link text and the candidate count); expanding it lists every
+ * candidate note so the relation keeps the full set instead of collapsing
+ * to the path-sorted primary target.
+ */
+export class AmbiguousLinkTreeItem extends BaseTreeItem {
+  public contextValue = 'foam.ambiguous-link';
+
+  private readonly fragment?: string;
+  private readonly rangeItem?: BaseTreeItem;
+
+  constructor(
+    public readonly link: ResourceLink,
+    public readonly candidates: Resource[],
+    private readonly workspace: FoamWorkspace,
+    options: {
+      collapsibleState?: vscode.TreeItemCollapsibleState;
+      /** The link's section/block fragment, applied when a candidate opens. */
+      fragment?: string;
+      /** The source-line snippet item for the exact link occurrence. */
+      rangeItem?: BaseTreeItem;
+    } = {}
+  ) {
+    super(
+      `${link.rawText} — ${candidates.length} notes share this name`,
+      options.collapsibleState ??
+        vscode.TreeItemCollapsibleState.Expanded
+    );
+    this.iconPath = new vscode.ThemeIcon(
+      'warning',
+      new vscode.ThemeColor('problemsWarningIcon.foreground')
+    );
+    this.description = 'Choose a target';
+    this.tooltip = new vscode.MarkdownString(
+      [
+        `The link \`${link.rawText}\` matches ${candidates.length} notes with the same name:`,
+        '',
+        ...candidates.map(
+          candidate =>
+            `- ${vscode.workspace.asRelativePath(candidate.uri.toFsPath())}`
+        ),
+      ].join('\n')
+    );
+    this.fragment = options.fragment;
+    this.rangeItem = options.rangeItem;
+  }
+
+  override async getChildren(): Promise<vscode.TreeItem[]> {
+    const candidateItems = this.candidates.map(candidate => {
+      const item = new ResourceTreeItem(candidate, this.workspace, {
+        collapsibleState: vscode.TreeItemCollapsibleState.None,
+      });
+      if (this.fragment) {
+        item.command = {
+          command: 'vscode.open',
+          title: 'Open note',
+          arguments: [
+            toVsCodeUri(candidate.uri.with({ fragment: this.fragment })),
+          ],
+        };
+      }
+      return item;
+    });
+    return this.rangeItem
+      ? [this.rangeItem, ...candidateItems]
+      : candidateItems;
   }
 }
 

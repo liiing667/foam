@@ -15,6 +15,22 @@ import { ResourceProvider } from './provider';
 import { IDisposable } from '../common/lifecycle';
 import { IDataStore, IMatcher } from '../services/datastore';
 import TrieMap from 'mnemonist/trie-map';
+import { MarkdownLink } from '../services/markdown-link';
+
+/**
+ * The result of resolving a link while retaining every resource its
+ * identifier can refer to.
+ *
+ * `target` is the deterministic primary resolution (the path-sorted first
+ * candidate for an ambiguous short identifier), so existing callers that
+ * need one URI keep working. `candidates` is the full candidate set; it is
+ * empty for links that resolve by path or to a single resource and has more
+ * than one entry exactly when the link is ambiguous.
+ */
+export interface LinkResolution {
+  target: URI;
+  candidates: Resource[];
+}
 
 export class FoamWorkspace implements IDisposable {
   private onDidAddEmitter = new Emitter<Resource>();
@@ -541,6 +557,45 @@ export class FoamWorkspace implements IDisposable {
     throw new Error(
       `Couldn't find provider for resource "${resource.uri.toString()}"`
     );
+  }
+
+  /**
+   * Returns every resource a wikilink's identifier can resolve to, sorted
+   * by path. A bare identifier shared by several same-basename notes (e.g.
+   * `[[meeting]]` with `projects/alpha/meeting.md` and
+   * `projects/beta/meeting.md`) is ambiguous: {@link find} and
+   * {@link resolveLink} collapse that set to the path-sorted first candidate,
+   * while callers that must not silently pick one use this list. Returns an
+   * empty array for unambiguous links and for non-wikilink links.
+   *
+   * This is the same candidate set the ambiguous-identifier lint rule
+   * reports.
+   */
+  public listLinkCandidates(link: ResourceLink): Resource[] {
+    if (link.type !== 'wikilink') {
+      return [];
+    }
+    try {
+      const { target } = MarkdownLink.analyzeLink(link);
+      const candidates = this.listByIdentifier(target);
+      return candidates.length > 1 ? candidates : [];
+    } catch {
+      // Candidate enrichment is best-effort: fall back to the deterministic
+      // primary resolution instead of breaking link navigation/graph build.
+      return [];
+    }
+  }
+
+  /**
+   * Resolves a link like {@link resolveLink} and additionally carries the
+   * full candidate set when the link's identifier is ambiguous.
+   */
+  public resolveLinkWithCandidates(
+    resource: Resource,
+    link: ResourceLink
+  ): LinkResolution {
+    const target = this.resolveLink(resource, link);
+    return { target, candidates: this.listLinkCandidates(link) };
   }
 
   public fetch(uri: URI): Promise<Resource | null> {

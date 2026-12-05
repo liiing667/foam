@@ -38,6 +38,22 @@ See the [[Project Management#^block-id]] paragraph for details.
 According to [[Einstein, Albert|Einstein]], imagination is more important than knowledge.
 ```
 
+### When two notes share a name
+
+A short link like `[[meeting]]` matches every note whose file name is
+`meeting.md`, even if they live in different folders (for example
+`projects/alpha/meeting.md` and `projects/beta/meeting.md`). When you follow
+such a link, Foam keeps all the candidates and asks you which note to open —
+the picker shows each note's title and workspace-relative path. A link whose
+name matches exactly one note opens directly, with no picker.
+
+The same ambiguity is visible in the sidebar: the **Connections** panel lists an
+ambiguous link with a warning icon and expands to every candidate note, and
+the **Notes** list marks notes that share a name with a warning icon and a
+count of same-name notes. To make a link unambiguous permanently, give it a
+folder-qualified target such as `[[projects/beta/meeting]]`, or use the
+quick-fix action on the ambiguous-link warning to rewrite the link.
+
 ### Autocomplete and Link Assistance
 
 Foam provides intelligent autocomplete when creating links:

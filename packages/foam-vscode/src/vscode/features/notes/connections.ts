@@ -10,10 +10,11 @@ import {
   ResourceRangeTreeItem,
   ResourceTreeItem,
   UriTreeItem,
+  AmbiguousLinkTreeItem,
   createConnectionItemsForResource,
 } from '../../utils/tree-views/tree-view-utils';
 import { BaseTreeProvider } from '../../utils/tree-views/base-tree-provider';
-import { isNone } from '@foam/core';
+import { isNone, isSome, Resource } from '@foam/core';
 import {
   getActiveTabUri,
   getWorkspaceDefaultScheme,
@@ -160,8 +161,29 @@ export class ConnectionsTreeDataProvider extends BaseTreeProvider<vscode.TreeIte
     }
 
     const byResource = new Map<string, ResourceRangeTreeItem[]>();
+    const resourceItems: vscode.TreeItem[] = [];
     for (const item of this.connectionItems) {
       const connection = item.value as Connection;
+      // An ambiguous same-name link keeps all its candidates: render one
+      // ambiguity node with every candidate as a child instead of grouping
+      // the occurrence under the deterministic primary target alone.
+      if (connection.candidates && connection.candidates.length > 1) {
+        const candidates = connection.candidates
+          .map(uri => this.workspace.find(uri))
+          .filter((resource): resource is Resource => isSome(resource));
+        resourceItems.push(
+          new AmbiguousLinkTreeItem(
+            connection.link,
+            candidates,
+            this.workspace,
+            {
+              fragment: connection.target.fragment || undefined,
+              rangeItem: item,
+            }
+          )
+        );
+        continue;
+      }
       const isBacklink = connection.target.asPlain().isEqual(this.target);
       const uri = isBacklink ? connection.source : connection.target;
       const key = uri.toString();
@@ -173,7 +195,6 @@ export class ConnectionsTreeDataProvider extends BaseTreeProvider<vscode.TreeIte
       }
     }
 
-    const resourceItems = [];
     for (const [uriString, items] of byResource.entries()) {
       const uri = URI.parse(uriString, getWorkspaceDefaultScheme());
       const item = uri.isPlaceholder()
@@ -201,4 +222,7 @@ export class ConnectionsTreeDataProvider extends BaseTreeProvider<vscode.TreeIte
   }
 }
 
-type BacklinkPanelTreeItem = ResourceTreeItem | ResourceRangeTreeItem;
+type BacklinkPanelTreeItem =
+  | ResourceTreeItem
+  | ResourceRangeTreeItem
+  | AmbiguousLinkTreeItem;

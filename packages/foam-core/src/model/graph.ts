@@ -9,6 +9,13 @@ export type Connection = {
   source: URI;
   target: URI;
   link: ResourceLink;
+  /**
+   * Every real resource the link's identifier can refer to when the name is
+   * shared (path order, with {@link target} as the deterministic primary).
+   * Absent for unambiguous links. Lets UI surfaces preserve the candidate
+   * set and let the user choose instead of collapsing to the primary target.
+   */
+  candidates?: URI[];
 };
 
 const pathToPlaceholderId = (value: string) => value;
@@ -300,8 +307,15 @@ export class FoamGraph implements IDisposable {
         if (link.type === 'external') {
           continue;
         }
-        const target = workspace.resolveLink(resource, link);
-        connections.push({ source: resource.uri, target, link });
+        const resolution = workspace.resolveLinkWithCandidates(resource, link);
+        connections.push({
+          source: resource.uri,
+          target: resolution.target,
+          link,
+          ...(resolution.candidates.length > 1
+            ? { candidates: resolution.candidates.map(candidate => candidate.uri) }
+            : {}),
+        });
       } catch (e) {
         Logger.error(
           `Error while resolving link ${
