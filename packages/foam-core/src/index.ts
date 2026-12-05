@@ -106,6 +106,14 @@ export {
   findPreviousDailyNote,
 } from './templates/previous-daily-note';
 export {
+  dailyNoteConflictFor,
+  dailyNoteConflicts,
+} from './templates/daily-note-conflicts';
+export type {
+  DailyNoteConflict,
+  DailyNoteDecision,
+} from './templates/daily-note-conflicts';
+export {
   DEFAULT_DAILY_NOTE_TEMPLATE,
   dailyNoteName,
   dailyNotePattern,

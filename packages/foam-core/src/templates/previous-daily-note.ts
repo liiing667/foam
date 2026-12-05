@@ -2,6 +2,7 @@ import { Resource } from '../model/note';
 import { URI, findRootByName } from '../model/uri';
 import { FoamWorkspace } from '../model/workspace';
 import { isPathWithin } from '../utils/path';
+import type { DailyNoteDecision } from './daily-note-conflicts';
 import { PatternPart, dailyNotePathMatcher } from './daily-note-path-pattern';
 
 /**
@@ -42,6 +43,10 @@ export function dailyNoteDateMatcher(
  * when there is none — or when the workspace's daily notes cannot be read back
  * from their paths ({@link dailyNoteDateMatcher}).
  *
+ * When several notes claim that most recent date — a conflict a migrated
+ * workspace can hold — `decide` says which of them is the day's note; while
+ * it returns `undefined` the deterministic path order decides.
+ *
  * The workspace is scanned once and the search is bounded by the daily notes
  * that exist, not by a number of days walked backwards, so a note years older
  * than the one being created is still found.
@@ -49,7 +54,8 @@ export function dailyNoteDateMatcher(
 export function findPreviousDailyNote(
   workspace: FoamWorkspace,
   pattern: PatternPart[] | undefined,
-  before: Date
+  before: Date,
+  decide?: DailyNoteDecision
 ): URI | undefined {
   const dateOf = dailyNoteDateMatcher(workspace, pattern);
   if (!dateOf) {
@@ -64,7 +70,7 @@ export function findPreviousDailyNote(
     before.getDate()
   ).getTime();
 
-  let found: { time: number; uri: URI } | undefined;
+  let found: { time: number; uris: URI[] } | undefined;
   // Sorted so that two notes claiming the same date resolve deterministically
   for (const resource of workspace.list().sort(Resource.sortByPath)) {
     const date = dateOf(resource.uri);
@@ -76,10 +82,21 @@ export function findPreviousDailyNote(
       continue;
     }
     if (!found || time > found.time) {
-      found = { time, uri: resource.uri };
+      found = { time, uris: [resource.uri] };
+    } else if (time === found.time) {
+      found.uris.push(resource.uri);
     }
   }
-  return found?.uri;
+  if (!found) {
+    return undefined;
+  }
+  if (found.uris.length > 1) {
+    const chosen = decide?.(new Date(found.time), found.uris);
+    if (chosen && found.uris.some(uri => uri.isEqual(chosen))) {
+      return chosen;
+    }
+  }
+  return found.uris[0];
 }
 
 /**

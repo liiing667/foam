@@ -2,6 +2,7 @@ import { ExtensionContext } from 'vscode';
 import { Foam } from '@foam/core';
 import { FoamFeatureResult } from '../../../types';
 import { getDailyNoteTemplateUri } from '../../services/template-service';
+import { initDailyNoteDecisions } from './daily-note-conflicts';
 import dateSnippets from './date-snippets';
 import openDailyNoteCommand from './open-daily-note';
 import openDailyNoteForDateCommand from './open-daily-note-for-date';
@@ -11,6 +12,7 @@ export default async function activate(
   context: ExtensionContext,
   foamPromise: Promise<Foam>
 ): Promise<FoamFeatureResult> {
+  initDailyNoteDecisions(context.workspaceState);
   await dateSnippets(context);
   await openDailyNoteCommand(context, foamPromise);
   await openDailyNoteForDateCommand(context, foamPromise);

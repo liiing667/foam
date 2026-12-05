@@ -1,7 +1,9 @@
 import { window, workspace } from 'vscode';
 import {
   Config,
+  dailyNoteConflictFor,
   dailyNoteName,
+  dailyNotePattern,
   DEFAULT_DAILY_NOTE_TEMPLATE,
   IgnoredDailyNoteSettingsNotice,
   ignoredDailyNoteSettingsNotice,
@@ -16,6 +18,13 @@ import {
 import { NoteFactory } from '../../../vscode/services/note-factory';
 import { focusNote, readFile, writeFile } from '../../services/editor';
 import { TemplateLoader } from '@foam/core/scripting';
+import {
+  askDailyNoteConflict,
+  dailyNoteDecision,
+  mergeDailyNotes,
+  openDailyNoteFile,
+  saveDailyNoteDecision,
+} from './daily-note-conflicts';
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
@@ -60,7 +69,8 @@ export const OPEN_DAILY_NOTE_TEMPLATE_RESPONSE = 'Open daily note template';
  * Creates a daily note using the unified creation engine (supports JS templates).
  * Creates nothing, returning `undefined`, when `foam.openDailyNote.*` settings
  * Foam no longer reads would have placed the note and the user does not
- * create a template that keeps them.
+ * create a template that keeps them — or when several notes claim the date
+ * and the user cancels choosing between them.
  */
 export async function createDailyNoteIfNotExists(targetDate: Date, foam: Foam) {
   const templateUri = await getDailyNoteTemplateUri();
@@ -96,11 +106,47 @@ export async function createDailyNoteIfNotExists(targetDate: Date, foam: Foam) {
       });
   }
 
+  // A migrated workspace can hold several notes claiming this date. The
+  // saved decision — or the one the user makes now, kept across window
+  // reloads — says which of them to open; cancelling leaves every file
+  // and every earlier decision untouched.
+  const conflict = dailyNoteConflictFor(
+    foam.workspace,
+    dailyNotePattern(template),
+    targetDate
+  );
+  if (conflict) {
+    const chosen = dailyNoteDecision(
+      conflict.date,
+      conflict.candidates.map(candidate => candidate.uri)
+    );
+    if (chosen) {
+      await openDailyNoteFile(chosen);
+      return { didCreateFile: false, uri: chosen };
+    }
+    const resolution = await askDailyNoteConflict(foam.workspace, conflict);
+    if (!resolution) {
+      return undefined;
+    }
+    if (resolution.action === 'merge') {
+      await mergeDailyNotes(
+        resolution.uri,
+        conflict.candidates
+          .map(candidate => candidate.uri)
+          .filter(uri => !uri.isEqual(resolution.uri))
+      );
+    }
+    await saveDailyNoteDecision(conflict.date, resolution.uri);
+    await openDailyNoteFile(resolution.uri);
+    return { didCreateFile: false, uri: resolution.uri };
+  }
+
   const daily = prepareDailyNote(
     targetDate,
     template,
     foam.workspace,
-    Config.getDateLocale()
+    Config.getDateLocale(),
+    dailyNoteDecision
   );
 
   return NoteFactory.createNote(foam, {

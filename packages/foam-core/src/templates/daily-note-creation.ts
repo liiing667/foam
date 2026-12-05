@@ -1,6 +1,7 @@
 import dayjs from 'dayjs';
 import { URI, asAbsoluteUri } from '../model/uri';
 import { FoamWorkspace } from '../model/workspace';
+import type { DailyNoteDecision } from './daily-note-conflicts';
 import { dailyNotePattern, defaultDailyNotePath } from './daily-note-location';
 import { TriggerFactory } from './note-creation-triggers';
 import { NoteCreationTrigger, Template } from './note-creation-types';
@@ -34,12 +35,16 @@ export interface DailyNoteCreation {
  * @param workspace where previous daily notes are looked up, and whose roots
  * the fallback filepath resolves against
  * @param locale for the locale-sensitive `FOAM_DATE_*` variables
+ * @param decide which note a date claimed by several resolves to, shared
+ * with the other daily-note entry points; undecided dates keep their
+ * deterministic order
  */
 export function prepareDailyNote(
   date: Date,
   template: Template | undefined,
   workspace: FoamWorkspace,
-  locale = 'default'
+  locale = 'default',
+  decide?: DailyNoteDecision
 ): DailyNoteCreation {
   const title = dayjs(date).format('YYYY-MM-DD');
   const pattern = dailyNotePattern(template);
@@ -50,7 +55,7 @@ export function prepareDailyNote(
     locale,
     undefined,
     before => {
-      const uri = findPreviousDailyNote(workspace, pattern, before);
+      const uri = findPreviousDailyNote(workspace, pattern, before, decide);
       return uri && workspace.getIdentifier(uri);
     }
   );
