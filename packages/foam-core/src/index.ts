@@ -53,7 +53,13 @@ export type { TagEditResult } from './services/tag-edit';
 export {
   computeWikilinkRenameEdits,
   computeDirectoryWikilinkRenameEdits,
+  planWikilinkRenameEdits,
+  planDirectoryWikilinkRenameEdits,
   listDirectoryRenamePairs,
+} from './services/link-integrity';
+export type {
+  LinkIntegrityBlocker,
+  LinkIntegrityPlan,
 } from './services/link-integrity';
 
 // Templates / note creation

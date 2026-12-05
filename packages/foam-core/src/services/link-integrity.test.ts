@@ -1,8 +1,10 @@
 import {
   computeWikilinkRenameEdits,
   computeDirectoryWikilinkRenameEdits,
+  planDirectoryWikilinkRenameEdits,
   listDirectoryRenamePairs,
 } from './link-integrity';
+import { FoamError } from '../common/errors';
 import {
   createNoteFromMarkdown,
   createTestWorkspace,
@@ -404,6 +406,67 @@ describe('computeDirectoryWikilinkRenameEdits', () => {
     );
 
     expect(edits[0].edit.newText).toEqual('[[folderB/note-a#Section]]');
+  });
+
+  it('does not return a partial update when a link cannot be parsed', () => {
+    const noteA = createNoteFromMarkdown('folderA/note-a.md', 'A', root);
+    const noteB = createNoteFromMarkdown('folderA/note-b.md', 'B', root);
+    const outside = createNoteFromMarkdown(
+      'outside.md',
+      'Links [[note-a]] and [[note-b]]',
+      root
+    );
+    const { workspace, graph } = createWorkspaceAndGraph(noteA, noteB, outside);
+    // The graph keeps the link objects it resolved, so corrupting one after it
+    // was built makes the plan encounter a link it cannot parse.
+    const noteBLink = outside.links.find(l => l.rawText.includes('note-b'))!;
+    noteBLink.rawText = '[[' + '[['.repeat(10);
+
+    expect(() =>
+      computeDirectoryWikilinkRenameEdits(
+        workspace,
+        graph,
+        URI.file('/folderA'),
+        URI.file('/folderB')
+      )
+    ).toThrow(FoamError);
+  });
+
+  it('keeps edits for readable files and reports the blocked one', () => {
+    const noteA = createNoteFromMarkdown('folderA/note-a.md', 'A', root);
+    const noteB = createNoteFromMarkdown('folderA/note-b.md', 'B', root);
+    const outside = createNoteFromMarkdown(
+      'outside.md',
+      'Links [[note-a]] and [[note-b]]',
+      root
+    );
+    const other = createNoteFromMarkdown(
+      'other.md',
+      'Link to [[note-a]]',
+      root
+    );
+    const { workspace, graph } = createWorkspaceAndGraph(
+      noteA,
+      noteB,
+      outside,
+      other
+    );
+    const unparseable = '[[' + '[['.repeat(10);
+    outside.links.find(l => l.rawText.includes('note-b'))!.rawText =
+      unparseable;
+
+    const plan = planDirectoryWikilinkRenameEdits(
+      workspace,
+      graph,
+      URI.file('/folderA'),
+      URI.file('/folderB')
+    );
+
+    expect(plan.edits).toHaveLength(1);
+    expect(plan.edits[0].uri).toEqual(other.uri);
+    expect(plan.blockers).toHaveLength(1);
+    expect(plan.blockers[0].source).toEqual(outside.uri);
+    expect(plan.blockers[0].rawText).toEqual(unparseable);
   });
 });
 

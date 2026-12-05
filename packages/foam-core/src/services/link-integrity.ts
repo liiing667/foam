@@ -2,8 +2,32 @@ import { FoamGraph } from '../model/graph';
 import { Resource } from '../model/note';
 import { URI } from '../model/uri';
 import { FoamWorkspace } from '../model/workspace';
+import { FoamError } from '../common/errors';
 import { MarkdownLink } from './markdown-link';
 import { WorkspaceTextEdit } from './text-edit';
+
+/**
+ * A link that could not be parsed while planning a rename. The source file
+ * holding it contributes no edits, so it is never left half updated.
+ */
+export interface LinkIntegrityBlocker {
+  /** The file that contains the link. */
+  source: URI;
+  /** The link exactly as written. */
+  rawText: string;
+  /** Why it could not be handled. */
+  message: string;
+}
+
+/**
+ * The result of planning link updates for a rename: edits for the source
+ * files whose links can all be parsed, plus every link that prevented a file
+ * from being updated.
+ */
+export interface LinkIntegrityPlan {
+  edits: WorkspaceTextEdit[];
+  blockers: LinkIntegrityBlocker[];
+}
 
 /**
  * Builds a future-state workspace reflecting the given renames.
@@ -50,17 +74,19 @@ function toCorrectCase(lowerId: string, dirUri: URI): string {
  *   against each other in the post-rename state.
  * - Directory-style identifiers (e.g. [[folderA]] → [[folderB]]) are preserved.
  */
-function computeRenameEditsForPairs(
+function computeRenamePlanForPairs(
   workspace: FoamWorkspace,
   graph: FoamGraph,
   renames: Array<{ oldResource: Resource; newUri: URI }>
-): WorkspaceTextEdit[] {
+): LinkIntegrityPlan {
   if (renames.length === 0) {
-    return [];
+    return { edits: [], blockers: [] };
   }
 
   const futureWorkspace = buildFutureWorkspace(workspace, renames);
   const allEdits: WorkspaceTextEdit[] = [];
+  const blockers: LinkIntegrityBlocker[] = [];
+  const blockedSources = new Set<string>();
 
   for (const { oldResource, newUri } of renames) {
     const connections = graph.getBacklinks(oldResource.uri);
@@ -71,7 +97,6 @@ function computeRenameEditsForPairs(
       if (connection.link.type !== 'wikilink') {
         continue;
       }
-      // A single unparsable link must not abort the whole rename
       try {
         const { target: linkTarget } = MarkdownLink.analyzeLink(
           connection.link
@@ -96,13 +121,64 @@ function computeRenameEditsForPairs(
           target: identifier,
         });
         allEdits.push({ uri: connection.source, edit });
-      } catch {
-        continue;
+      } catch (e) {
+        // A partial plan would rewrite the readable links and leave this one
+        // pointing at the old path, so no edit is emitted for its source file.
+        blockedSources.add(connection.source.toString());
+        blockers.push({
+          source: connection.source,
+          rawText: connection.link.rawText,
+          message: e instanceof Error ? e.message : String(e),
+        });
       }
     }
   }
 
-  return allEdits;
+  return {
+    edits: allEdits.filter(e => !blockedSources.has(e.uri.toString())),
+    blockers,
+  };
+}
+
+function throwIfBlocked(plan: LinkIntegrityPlan): WorkspaceTextEdit[] {
+  if (plan.blockers.length === 0) {
+    return plan.edits;
+  }
+
+  const details = plan.blockers
+    .map(b => `${b.source.toString()} (${b.rawText}): ${b.message}`)
+    .join('\n');
+  throw new FoamError(
+    'invalid_input',
+    `Cannot update links: ${plan.blockers.length} link(s) could not be parsed. No links were changed.\n${details}`,
+    {
+      blockers: plan.blockers.map(b => ({
+        source: b.source.toString(),
+        rawText: b.rawText,
+        message: b.message,
+      })),
+    }
+  );
+}
+
+/**
+ * Plans the wikilink edits for a note rename without applying them.
+ * `blockers` names every link that could not be parsed. A source file holding
+ * one contributes no edits, so it is never left half updated.
+ */
+export function planWikilinkRenameEdits(
+  workspace: FoamWorkspace,
+  graph: FoamGraph,
+  oldUri: URI,
+  newUri: URI
+): LinkIntegrityPlan {
+  const oldResource = workspace.find(oldUri);
+  if (!oldResource) {
+    return { edits: [], blockers: [] };
+  }
+  return computeRenamePlanForPairs(workspace, graph, [
+    { oldResource, newUri },
+  ]);
 }
 
 export function computeWikilinkRenameEdits(
@@ -111,13 +187,9 @@ export function computeWikilinkRenameEdits(
   oldUri: URI,
   newUri: URI
 ): WorkspaceTextEdit[] {
-  const oldResource = workspace.find(oldUri);
-  if (!oldResource) {
-    return [];
-  }
-  return computeRenameEditsForPairs(workspace, graph, [
-    { oldResource, newUri },
-  ]);
+  return throwIfBlocked(
+    planWikilinkRenameEdits(workspace, graph, oldUri, newUri)
+  );
 }
 
 /**
@@ -144,15 +216,26 @@ export function listDirectoryRenamePairs(
     }));
 }
 
+export function planDirectoryWikilinkRenameEdits(
+  workspace: FoamWorkspace,
+  graph: FoamGraph,
+  oldDirUri: URI,
+  newDirUri: URI
+): LinkIntegrityPlan {
+  return computeRenamePlanForPairs(
+    workspace,
+    graph,
+    listDirectoryRenamePairs(workspace, oldDirUri, newDirUri)
+  );
+}
+
 export function computeDirectoryWikilinkRenameEdits(
   workspace: FoamWorkspace,
   graph: FoamGraph,
   oldDirUri: URI,
   newDirUri: URI
 ): WorkspaceTextEdit[] {
-  return computeRenameEditsForPairs(
-    workspace,
-    graph,
-    listDirectoryRenamePairs(workspace, oldDirUri, newDirUri)
+  return throwIfBlocked(
+    planDirectoryWikilinkRenameEdits(workspace, graph, oldDirUri, newDirUri)
   );
 }

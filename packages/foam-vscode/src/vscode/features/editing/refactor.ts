@@ -1,11 +1,13 @@
 import * as vscode from 'vscode';
 import {
-  computeDirectoryWikilinkRenameEdits,
-  computeWikilinkRenameEdits,
   Foam,
   listDirectoryRenamePairs,
   Logger,
+  planDirectoryWikilinkRenameEdits,
+  planWikilinkRenameEdits,
+  type LinkIntegrityBlocker,
   type URI,
+  type WorkspaceTextEdit,
 } from '@foam/core';
 import { getFoamVsCodeConfig } from '../../config';
 import {
@@ -45,6 +47,8 @@ export default async function activate(
     const directoryRenames: Array<{ key: string; oldUri: URI; newUri: URI }> =
       [];
     const renameEdits = new vscode.WorkspaceEdit();
+    const blockers: LinkIntegrityBlocker[] = [];
+    const plannedEdits: WorkspaceTextEdit[] = [];
     let hasMarkdownBacklinks = false;
     for (const { oldUri, newUri } of e.files) {
       const foamOldUri = fromVsCodeUri(oldUri);
@@ -80,27 +84,21 @@ export default async function activate(
         continue;
       }
 
-      const wikilinkEdits = isDirectory
-        ? computeDirectoryWikilinkRenameEdits(
+      const plan = isDirectory
+        ? planDirectoryWikilinkRenameEdits(
             foam.workspace,
             foam.graph,
             foamOldUri,
             foamNewUri
           )
-        : computeWikilinkRenameEdits(
+        : planWikilinkRenameEdits(
             foam.workspace,
             foam.graph,
             foamOldUri,
             foamNewUri
           );
-
-      for (const { uri, edit } of wikilinkEdits) {
-        renameEdits.replace(
-          toVsCodeUri(uri),
-          toVsCodeRange(edit.range),
-          edit.newText
-        );
-      }
+      blockers.push(...plan.blockers);
+      plannedEdits.push(...plan.edits);
 
       if (!isDirectory) {
         if (
@@ -111,6 +109,20 @@ export default async function activate(
           hasMarkdownBacklinks = true;
         }
       }
+    }
+
+    // A source file with a blocker contributes no edits, even when another
+    // rename in the same event could have updated one of its other links.
+    const blockedSources = new Set(blockers.map(b => b.source.toString()));
+    for (const { uri, edit } of plannedEdits) {
+      if (blockedSources.has(uri.toString())) {
+        continue;
+      }
+      renameEdits.replace(
+        toVsCodeUri(uri),
+        toVsCodeRange(edit.range),
+        edit.newText
+      );
     }
 
     try {
@@ -155,6 +167,24 @@ export default async function activate(
       vscode.window.showErrorMessage(
         `Foam couldn't update the links to ${renamed}. Check the logs for error details.`
       );
+    }
+
+    // A file with an unparseable link contributes no edits, so it is left
+    // entirely unchanged rather than half rewritten. The other files follow.
+    if (blockers.length > 0) {
+      const details = blockers
+        .map(
+          b =>
+            `${vscode.workspace.asRelativePath(toVsCodeUri(b.source))}: ${
+              b.rawText
+            }`
+        )
+        .join('\n');
+      const message =
+        `Foam left these files unchanged because their links couldn't be ` +
+        `parsed. Fix them and update their references manually:\n${details}`;
+      Logger.warn(message);
+      vscode.window.showWarningMessage(message);
     }
 
     // Re-listed after the rewrite: it re-indexes every file whose links it

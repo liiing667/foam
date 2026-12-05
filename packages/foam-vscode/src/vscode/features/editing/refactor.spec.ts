@@ -1,5 +1,6 @@
 /* @unit-ready */
 
+import fs from 'fs';
 import { URI } from '@foam/core';
 import { wait, waitForExpect } from '../../../test/test-utils';
 import {
@@ -271,6 +272,74 @@ describe('Note rename sync', () => {
 
       await deleteFile(outside.uri);
       await deleteFile(folderCUri);
+      await deleteFile(conflict.uri);
+    });
+
+    it('should leave a file with an unparseable link unchanged', async () => {
+      const noteA = await createFile('Content of A', [
+        'dir-blocked',
+        'blocked-folderA',
+        'note-a.md',
+      ]);
+      const noteB = await createFile('Content of B', [
+        'dir-blocked',
+        'blocked-folderA',
+        'note-b.md',
+      ]);
+      const outside = await createFile(
+        'Links [[blocked-folderA/note-a]] and [[blocked-folderA/note-b]]',
+        ['dir-blocked', 'outside.md']
+      );
+      const other = await createFile('Link to [[blocked-folderA/note-a]]', [
+        'dir-blocked',
+        'other.md',
+      ]);
+      const conflict = await createFile('Conflicting note', [
+        'dir-blocked',
+        'conflict',
+        'note-a.md',
+      ]);
+
+      await waitForNotesIndexed(noteA, noteB, outside, other, conflict);
+      const foam = await getFoamFromVSCode();
+      foam.graph.update();
+      // The graph keeps the link object it resolved, so corrupting it after
+      // the graph was built leaves a backlink the plan cannot parse.
+      const outsideResource = foam.workspace.find(outside.uri)!;
+      const noteBLink = outsideResource.links.find(l =>
+        l.rawText.includes('note-b')
+      )!;
+      noteBLink.rawText = '[[' + '[['.repeat(10);
+
+      const folderAUri = noteA.uri.getDirectory();
+      const folderBUri = folderAUri.getDirectory().joinPath('blocked-folderB');
+      await renameFile(folderAUri, folderBUri);
+
+      await waitForExpect(async () => {
+        expect(fs.existsSync(folderAUri.toFsPath())).toBe(false);
+        expect(fs.existsSync(folderBUri.toFsPath())).toBe(true);
+        // The readable file follows the rename
+        expect((await readFile(other.uri)).trim()).toEqual(
+          'Link to [[blocked-folderB/note-a]]'
+        );
+        // The file with the unreadable link is not half rewritten
+        expect((await readFile(outside.uri)).trim()).toEqual(
+          'Links [[blocked-folderA/note-a]] and [[blocked-folderA/note-b]]'
+        );
+        expect(
+          foam.workspace.find(folderBUri.joinPath('note-a.md'))
+        ).toBeTruthy();
+        expect(foam.workspace.find(noteA.uri)).toBeFalsy();
+        expect(
+          foam.graph
+            .getBacklinks(folderBUri.joinPath('note-a.md'))
+            .map(c => c.source.path)
+        ).toContain(other.uri.path);
+      }, 2000);
+
+      await deleteFile(folderBUri);
+      await deleteFile(outside.uri);
+      await deleteFile(other.uri);
       await deleteFile(conflict.uri);
     });
   });
