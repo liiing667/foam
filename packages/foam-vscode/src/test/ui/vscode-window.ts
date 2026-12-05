@@ -35,6 +35,8 @@ const clearedScreenshotDirs = new Set<string>();
 export interface OpenVSCodeOptions {
   /** The workspace's files, by path relative to its root. */
   files: Record<string, string>;
+  /** Directories to create even though no file lives in them. */
+  directories?: string[];
   /** User settings, over the harness's own. */
   settings?: Record<string, unknown>;
 }
@@ -64,6 +66,9 @@ export async function openVSCode(
   for (const [file, content] of Object.entries(options.files)) {
     mkdirSync(path.dirname(path.join(workspace, file)), { recursive: true });
     writeFileSync(path.join(workspace, file), content);
+  }
+  for (const directory of options.directories ?? []) {
+    mkdirSync(path.join(workspace, directory), { recursive: true });
   }
   mkdirSync(path.dirname(settingsFile), { recursive: true });
   const settings = { ...BASE_SETTINGS, ...options.settings };

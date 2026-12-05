@@ -13,7 +13,8 @@ const root = URI.file('/ws');
 const buildWithFolders = (
   resources: Resource[],
   roots: URI[] = [root],
-  resourceToId: GraphBuilderOptions['resourceToId'] = uri => uri.path
+  resourceToId: GraphBuilderOptions['resourceToId'] = uri => uri.path,
+  folders: URI[] = []
 ) => {
   const workspace = createTestWorkspace(roots);
   resources.forEach(resource => workspace.set(resource));
@@ -22,6 +23,7 @@ const buildWithFolders = (
     resourceToId,
     includePlaceholders: true,
     folderRoots: roots,
+    folders,
   });
 };
 
@@ -142,5 +144,44 @@ describe('buildGraphData with folder roots', () => {
 
     expect(Object.keys(data.nodeInfo)).toEqual([note.uri.path]);
     expect(data.links).toEqual([]);
+  });
+
+  it('adds nodes for empty folders and marks them empty', () => {
+    const empty = URI.file('/ws/empty');
+    const data = buildWithFolders([], [root], uri => uri.path, [empty]);
+
+    const [folder] = foldersTitled(data, 'empty');
+    expect(folder.id).toBe('folder:/ws/empty');
+    expect(folder.properties).toEqual({ empty: true });
+    expect(linksInto(data, folder.id)).toEqual([]);
+    expect(linksOutOf(data, folder.id)).toEqual([]);
+  });
+
+  it('links nested empty folders into their hierarchy', () => {
+    const empty = URI.file('/ws/archive/old');
+    const data = buildWithFolders([], [root], uri => uri.path, [empty]);
+
+    const archive = foldersTitled(data, 'archive')[0];
+    const old = foldersTitled(data, 'old')[0];
+    expect(data.links).toEqual([
+      { source: archive.id, target: old.id },
+    ]);
+    expect(archive.properties).toEqual({ empty: true });
+    expect(old.properties).toEqual({ empty: true });
+  });
+
+  it('does not mark a folder empty when a shown resource lives under it', () => {
+    const note = createTestNote({ uri: '/ws/projects/kickoff.md' });
+    const folder = URI.file('/ws/projects');
+    const data = buildWithFolders([note], [root], uri => uri.path, [folder]);
+
+    expect(foldersTitled(data, 'projects')[0].properties).toEqual({});
+  });
+
+  it('ignores folders outside the workspace roots', () => {
+    const outside = URI.file('/other/empty');
+    const data = buildWithFolders([], [root], uri => uri.path, [outside]);
+
+    expect(folders(data)).toEqual([]);
   });
 });

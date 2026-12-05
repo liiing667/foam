@@ -53,6 +53,8 @@ Folders are hidden until you check **Show folders**. Each folder then links to i
 "show": { "folder": { "enabled": true, "color": "#888888" } }
 ```
 
+Drag a note node onto a folder node to move the note into that folder. Empty folders are shown too, so a new folder can receive notes without first putting a file in it. The move updates the note's links, and appears in the Notes Explorer and the file system as well.
+
 **Custom groups** — rules you define to color (and optionally hide) a subset of notes. Each group matches notes by a property and assigns a color. Click `+ Add group` to create one.
 
 A group matches notes by:

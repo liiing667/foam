@@ -66,6 +66,13 @@ export interface GraphBuilderOptions {
    * not return ids of that form. Defaults to no roots, and so no folders.
    */
   folderRoots?: URI[];
+  /**
+   * Folders to include even when they hold no included resource. This is how
+   * an empty directory becomes a graph node: it is linked into its folder
+   * hierarchy and marked `properties.empty`. Folders outside a workspace
+   * root, and the roots themselves, are ignored. Defaults to none.
+   */
+  folders?: URI[];
 }
 
 export function buildGraphData(
@@ -78,6 +85,7 @@ export function buildGraphData(
     transformProperties,
     includePlaceholders = false,
     folderRoots = [],
+    folders = [],
   } = options;
   const nodeInfo: Record<string, GraphNodeData> = {};
   const links = new Map<string, { source: string; target: string }>();
@@ -127,6 +135,38 @@ export function buildGraphData(
     }
   }
 
+  // Empty folders have no resource to create them above, so add the explicit
+  // folder inventory here. Deduplicate through `nodeInfo`: folders that hold
+  // resources were already created above.
+  for (const folder of folders) {
+    const root = folderRoots.find(r => isWithinPath(folder, r));
+    if (!root || folder.path.length <= root.path.length) {
+      continue;
+    }
+    let childId: string | undefined;
+    let current = folder;
+    while (current.path.length > root.path.length) {
+      const folderId = `folder:${current.path}`;
+      if (!(folderId in nodeInfo)) {
+        nodeInfo[folderId] = {
+          id: folderId,
+          type: 'folder',
+          title: current.getBasename(),
+          properties: {},
+          tags: [],
+        };
+      }
+      if (childId !== undefined) {
+        links.set(`${folderId}->${childId}`, {
+          source: folderId,
+          target: childId,
+        });
+      }
+      childId = folderId;
+      current = current.getDirectory();
+    }
+  }
+
   for (const connection of connections) {
     const sourceId = resourceToId(connection.source);
     if (sourceId === undefined) {
@@ -158,6 +198,40 @@ export function buildGraphData(
     }
 
     links.set(`${sourceId}->${targetId}`, { source: sourceId, target: targetId });
+  }
+
+  // Mark folders that hold no resource at all, directly or through subfolders.
+  // The visible graph keeps these even when nothing is shown under them, so
+  // an empty directory remains available as a drop target.
+  const outgoing = new Map<string, string[]>();
+  for (const link of links.values()) {
+    const children = outgoing.get(link.source) ?? [];
+    children.push(link.target);
+    outgoing.set(link.source, children);
+  }
+  const holdsResource = (folderId: string, seen = new Set<string>()): boolean => {
+    if (seen.has(folderId)) {
+      return false;
+    }
+    seen.add(folderId);
+    for (const childId of outgoing.get(folderId) ?? []) {
+      const child = nodeInfo[childId];
+      if (!child) {
+        continue;
+      }
+      if (child.type !== 'folder') {
+        return true;
+      }
+      if (holdsResource(childId, seen)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const node of Object.values(nodeInfo)) {
+    if (node.type === 'folder' && !holdsResource(node.id)) {
+      node.properties = { ...node.properties, empty: true };
+    }
   }
 
   return { nodeInfo, links: Array.from(links.values()) };

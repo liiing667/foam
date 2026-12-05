@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { Foam, URI } from '@foam/core';
+import { Foam, isWithinPath, URI } from '@foam/core';
 import { Logger } from '@foam/core';
 import { fromVsCodeUri } from '../../utils/vsc-utils';
 import { isSome } from '@foam/core';
@@ -18,6 +18,11 @@ import {
   getViewState,
   saveViewState,
 } from './view-state-store';
+import { moveResource } from '../../services/move-resource';
+import {
+  invalidateWorkspaceFolders,
+  listWorkspaceFolders,
+} from '../../services/workspace-folders';
 
 export const GRAPH_VIEW_TYPE = 'foam-graph';
 const GRAPH_PANEL_TITLE = 'Foam Graph';
@@ -52,12 +57,27 @@ export default async function activate(
       if (panel && event.affectsConfiguration('foam.graph.style')) {
         postRestyledView(panel, panelArgs);
       }
+    }),
+    vscode.workspace.onDidCreateFiles(() => {
+      void foamPromise
+        .then(foam => invalidateWorkspaceFolders(foam))
+        .catch(() => undefined);
+    }),
+    vscode.workspace.onDidDeleteFiles(() => {
+      void foamPromise
+        .then(foam => invalidateWorkspaceFolders(foam))
+        .catch(() => undefined);
+    }),
+    vscode.workspace.onDidRenameFiles(() => {
+      void foamPromise
+        .then(foam => invalidateWorkspaceFolders(foam))
+        .catch(() => undefined);
     })
   );
 
   const attachPanelListeners = (p: vscode.WebviewPanel, foam: Foam) => {
     const onFoamChanged = _ => {
-      updateGraph(p, foam);
+      updateGraphWithFolders(p, foam);
     };
     const noteUpdatedListener = foam.graph.onDidUpdate(onFoamChanged);
     const editorListener = onDidChangeActiveTab(() => {
@@ -151,19 +171,36 @@ export function retargetGraphPanel(
 }
 
 export function updateGraph(panel: vscode.WebviewPanel, foam: Foam) {
-  const graph = generateGraphData(foam);
+  updateGraphBatch(panel, foam, []);
+}
+
+function updateGraphBatch(panel: vscode.WebviewPanel, foam: Foam, folders: URI[]) {
+  const graph = generateGraphData(foam, folders);
   panel.webview.postMessage({
     type: 'didUpdateGraphData',
     payload: graph,
   });
 }
 
-function generateGraphData(foam: Foam) {
+export function updateGraphWithFolders(
+  panel: vscode.WebviewPanel,
+  foam: Foam
+): Promise<void> {
+  // Post the resources-derived graph first: it is what every note change
+  // already sends, and the folder inventory only adds empty directories.
+  updateGraph(panel, foam);
+  return listWorkspaceFolders(foam).then(folders => {
+    updateGraphBatch(panel, foam, folders);
+  });
+}
+
+export function generateGraphData(foam: Foam, folders: URI[] = []) {
   // Titles are sent in full; the webview truncates labels at render time.
   return buildGraphData(foam.workspace.list(), foam.graph.getAllConnections(), {
     resourceToId: uri => uri.path,
     includePlaceholders: true,
     folderRoots: foam.workspace.roots,
+    folders,
   });
 }
 
@@ -199,7 +236,8 @@ async function setupGraphPanel(
       panel,
       foam,
       context.workspaceState,
-      initialStyle
+      initialStyle,
+      () => listWorkspaceFolders(foam)
     ),
     undefined,
     context.subscriptions
@@ -210,7 +248,8 @@ export function createWebviewMessageHandler(
   panel: vscode.WebviewPanel,
   foam: Foam,
   memento: vscode.Memento,
-  initialStyle?: GraphStyle
+  initialStyle?: GraphStyle,
+  getFolders?: () => Promise<URI[]>
 ) {
   return async (message: WebviewMessage) => {
     switch (message.type) {
@@ -234,6 +273,13 @@ export function createWebviewMessageHandler(
         });
 
         updateGraph(panel, foam);
+        void getFolders?.()
+          .then(folders => {
+            updateGraphBatch(panel, foam, folders);
+          })
+          .catch(error => {
+            Logger.error('Could not list workspace folders', error);
+          });
         break;
       }
       case 'webviewDidChangeViewState': {
@@ -274,6 +320,16 @@ export function createWebviewMessageHandler(
             );
           }
         }
+        break;
+      }
+      case 'webviewDidMoveNode': {
+        await moveNodeToFolder(
+          panel,
+          foam,
+          message.payload.source,
+          message.payload.target,
+          getFolders ? await getFolders() : []
+        );
         break;
       }
       case 'error': {
@@ -421,4 +477,70 @@ export function getNodeNavigationCommand(
     return 'markdown.showPreview';
   }
   return 'vscode.open';
+}
+
+export function folderUriForPath(
+  foam: Foam,
+  path: string,
+  folders: URI[] = []
+): URI | undefined {
+  const known = folders.find(folder => folder.path === path);
+  if (known) {
+    return known;
+  }
+  // The target may be a folder that existed before the inventory was
+  // refreshed. Derive it from the owning root rather than from a filtered
+  // graph node, so the destination does not move with the view.
+  const root = [...foam.workspace.roots]
+    .filter(candidate => isWithinPath(candidate.forPath(path), candidate))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  return root ? root.forPath(path) : undefined;
+}
+
+/**
+ * Resolves one graph node id to the file it represents. Node ids are
+ * workspace paths rather than URIs, so the scheme comes from the indexed
+ * resource, not from `URI.file`.
+ */
+export function resourceUriForNode(
+  foam: Foam,
+  nodeId: string
+): URI | undefined {
+  return foam.workspace.list().find(resource => resource.uri.path === nodeId)
+    ?.uri;
+}
+
+async function moveNodeToFolder(
+  panel: vscode.WebviewPanel,
+  foam: Foam,
+  sourceNodeId: string,
+  targetNodeId: string,
+  folders: URI[]
+) {
+  const source = resourceUriForNode(foam, sourceNodeId);
+  const targetPath = targetNodeId.startsWith('folder:')
+    ? targetNodeId.slice('folder:'.length)
+    : targetNodeId;
+  const targetFolder = folderUriForPath(foam, targetPath, folders);
+  if (!source || !targetFolder) {
+    vscode.window.showErrorMessage(
+      'Foam could not resolve the note or the folder for this move.'
+    );
+    return;
+  }
+
+  try {
+    await moveResource(source, targetFolder);
+    // Reflect the result at once; the watcher will reconcile the rest.
+    void updateGraphWithFolders(panel, foam).catch(error => {
+      Logger.error('Could not refresh the graph after a move', error);
+    });
+  } catch (error) {
+    Logger.error('Could not move note from the graph', error);
+    vscode.window.showErrorMessage(
+      `Foam couldn't move ${source.getBasename()}: ${
+        error instanceof Error ? error.message : error
+      }`
+    );
+  }
 }

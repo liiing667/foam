@@ -38,6 +38,13 @@ element.addEventListener('node-click', (e: Event) => {
   });
 });
 
+element.addEventListener('node-move', (e: Event) => {
+  vscode.postMessage({
+    type: 'webviewDidMoveNode',
+    payload: (e as CustomEvent).detail,
+  });
+});
+
 element.addEventListener('view-state-change', () => {
   bridge.scheduleViewStateSave();
 });

@@ -42,7 +42,12 @@ export function computeVisibleGraph(
   if (focusNodeId && graphScope !== 'full') {
     const focusSet = getFocusSubset(graphModel, focusNodeId, graphScope.depth);
     for (const id of nodeIds) {
-      if (!focusSet.has(id)) nodeIds.delete(id);
+      // Empty folders are drop targets, not part of the neighbourhood the
+      // focus scope describes; hiding them would make the target disappear
+      // under the pointer.
+      if (!focusSet.has(id) && !isEmptyFolder(graphModel, id)) {
+        nodeIds.delete(id);
+      }
     }
   }
 
@@ -157,20 +162,50 @@ function dropFoldersHoldingNothingShown(
   graphModel: GraphModel,
   nodeIds: Set<string>
 ) {
-  const holding = new Set<string>();
+  const kept = new Set<string>();
   for (const id of nodeIds) {
-    if (graphModel.nodeInfo[id].type === 'folder') continue;
+    if (graphModel.nodeInfo[id].type === 'folder') {
+      if (isEmptyFolder(graphModel, id)) {
+        kept.add(id);
+      }
+      continue;
+    }
     let folder = getParentFolder(graphModel, id);
-    while (folder && nodeIds.has(folder) && !holding.has(folder)) {
-      holding.add(folder);
+    while (folder && nodeIds.has(folder) && !kept.has(folder)) {
+      kept.add(folder);
       folder = getParentFolder(graphModel, folder);
     }
   }
+
+  // A kept folder keeps its ancestors too, so an empty folder nested under
+  // other folder nodes does not appear on its own.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const id of kept) {
+      const parent = getParentFolder(graphModel, id);
+      if (parent && nodeIds.has(parent) && !kept.has(parent)) {
+        kept.add(parent);
+        changed = true;
+      }
+    }
+  }
+
   for (const id of nodeIds) {
-    if (graphModel.nodeInfo[id].type === 'folder' && !holding.has(id)) {
+    if (graphModel.nodeInfo[id].type === 'folder' && !kept.has(id)) {
       nodeIds.delete(id);
     }
   }
+}
+
+function isEmptyFolder(graphModel: GraphModel, id: string): boolean {
+  const node = graphModel.nodeInfo[id];
+  return (
+    node?.type === 'folder' &&
+    (node.properties?.empty === true ||
+      // A folder with no graph links holds nothing in the full graph.
+      node.links.length === 0)
+  );
 }
 
 function getParentFolder(graphModel: GraphModel, id: string) {

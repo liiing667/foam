@@ -226,6 +226,56 @@ describe('computeVisibleGraph folders (#452)', () => {
       'note',
     ]);
   });
+
+  it('keeps an intrinsically empty folder as a drop target', () => {
+    const emptyGraph = createGraphModel(
+      makeGraph({
+        nodeInfo: {
+          'folder:/ws/empty': {
+            ...node('folder:/ws/empty', 'folder'),
+            properties: { empty: true },
+          },
+        },
+        links: [],
+      })
+    );
+
+    const visible = computeVisibleGraph(
+      emptyGraph,
+      { folder: true },
+      [],
+      null,
+      'full'
+    );
+
+    expect(visible.nodes.map(n => n.id)).toEqual(['folder:/ws/empty']);
+  });
+
+  it('keeps an empty folder outside the focused neighbourhood', () => {
+    const focusedGraph = createGraphModel(
+      makeGraph({
+        nodeInfo: {
+          a: node('a', 'note'),
+          b: node('b', 'note'),
+          empty: {
+            ...node('empty', 'folder'),
+            properties: { empty: true },
+          },
+        },
+        links: [{ source: 'a', target: 'b' }],
+      })
+    );
+
+    const visible = computeVisibleGraph(
+      focusedGraph,
+      { folder: true, note: true },
+      [],
+      'a',
+      { depth: 0 }
+    );
+
+    expect(visible.nodes.map(n => n.id).sort()).toEqual(['a', 'empty']);
+  });
 });
 
 describe('group derivations', () => {

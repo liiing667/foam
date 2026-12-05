@@ -8,7 +8,7 @@ import {
 import { MapBasedMemento } from '../../utils/vsc-utils';
 import { FoamWorkspace } from '@foam/core';
 import { FoamGraph } from '@foam/core';
-import { Resource } from '@foam/core';
+import { Resource, URI } from '@foam/core';
 import { NotesProvider } from './notes-explorer';
 import { ResourceTreeItem } from '../../utils/tree-views/tree-view-utils';
 import { FolderTreeItem } from '../../utils/tree-views/folder-tree-provider';
@@ -248,6 +248,21 @@ describe('Notes Explorer - text filtering', () => {
     expect(folder?.collapsibleState).toBe(
       vscode.TreeItemCollapsibleState.Collapsed
     );
+  });
+
+  it('keeps an empty directory visible while a filter is active', async () => {
+    const provider = new NotesProvider(ws, graph, new MapBasedMemento());
+    const emptyFolder = noteA.uri.getDirectory().joinPath('empty-target');
+    provider.setFolders([URI.file(emptyFolder.toFsPath())]);
+    await provider.viewMode.update('hierarchy');
+    provider.setFilter('alpha');
+    provider.refresh();
+
+    const items = await provider.getChildren();
+    const folder = items.find(
+      i => i instanceof FolderTreeItem
+    ) as FolderTreeItem<any>;
+    expect(folder?.label).toBe('empty-target');
   });
 });
 

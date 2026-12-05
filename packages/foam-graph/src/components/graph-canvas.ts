@@ -44,6 +44,14 @@ export interface GraphBounds {
   y: [number, number];
 }
 
+interface MoveDrag {
+  sourceId: string;
+  startX: number;
+  startY: number;
+  moved: boolean;
+  targetId: string | null;
+}
+
 export function measureGraphViewport(
   element: HTMLElement,
   fallback: GraphViewportSize
@@ -203,6 +211,74 @@ export class GraphCanvas extends LitElement {
   };
   private resizeObserver: ResizeObserver | null = null;
   private readonly onResize = () => this.resizeGraphToViewport();
+  /** A note-node drag that may end on a folder node. */
+  private moveDrag: MoveDrag | null = null;
+
+  private readonly onPointerDown = (event: PointerEvent) => {
+    if (event.button !== 0) return;
+    const container = this.shadowRoot?.getElementById('canvas-container');
+    if (!container) return;
+    const point = this.pointerPoint(event, container);
+    const sourceId = this.findNodeAtPoint(
+      point,
+      id => this.isMovableNode(id)
+    );
+    if (!sourceId) return;
+    this.moveDrag = {
+      sourceId,
+      startX: point.x,
+      startY: point.y,
+      moved: false,
+      targetId: null,
+    };
+  };
+
+  private readonly onPointerMove = (event: PointerEvent) => {
+    if (!this.moveDrag) return;
+    const container = this.shadowRoot?.getElementById('canvas-container');
+    if (!container) return;
+    const point = this.pointerPoint(event, container);
+    if (
+      !this.moveDrag.moved &&
+      Math.hypot(point.x - this.moveDrag.startX, point.y - this.moveDrag.startY) <
+        4
+    ) {
+      return;
+    }
+    this.moveDrag.moved = true;
+    const target = this.findNodeAtPoint(
+      point,
+      id =>
+        id !== this.moveDrag!.sourceId &&
+        this.rs.nodeInfo[id]?.type === 'folder'
+    );
+    // The target is locked once found: a filter or focus update during the
+    // drag may remove the node, but the move still goes to the folder the
+    // user was over when they released.
+    if (target) {
+      this.moveDrag.targetId = target;
+    }
+  };
+
+  private readonly onPointerUp = () => {
+    const drag = this.moveDrag;
+    this.moveDrag = null;
+    if (!drag?.moved || !drag.targetId) return;
+    this._emit('canvas-node-move', {
+      source: drag.sourceId,
+      target: drag.targetId,
+    });
+  };
+
+  private readonly onPointerCancel = () => {
+    this.moveDrag = null;
+  };
+
+  private readonly onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      this.moveDrag = null;
+    }
+  };
 
   /**
    * How many particles run along a link. Only highlighted links show theirs,
@@ -332,6 +408,11 @@ export class GraphCanvas extends LitElement {
     container.addEventListener('mouseleave', () => {
       this._emit('canvas-node-hover', null);
     });
+    container.addEventListener('pointerdown', this.onPointerDown);
+    container.addEventListener('pointermove', this.onPointerMove);
+    container.addEventListener('pointerup', this.onPointerUp);
+    container.addEventListener('pointercancel', this.onPointerCancel);
+    window.addEventListener('keydown', this.onKeyDown);
 
     this.graphInstance = ForceGraph()(container)
       .graphData(this.rs.data as any)
@@ -411,6 +492,7 @@ export class GraphCanvas extends LitElement {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
     (this.graphInstance as any)?._destructor?.();
   }
 
@@ -599,6 +681,58 @@ export class GraphCanvas extends LitElement {
 
     this.rs.data.links = visibleGraph.links.map(link => ({ ...link }));
     this.graphInstance.graphData(this.rs.data as any);
+  }
+
+  /** The node painted under a viewport point, topmost first. */
+  private findNodeAtPoint(
+    point: ViewportPoint,
+    predicate: (id: string) => boolean
+  ): string | null {
+    const nodes = this.rs.data.nodes as any[];
+    const zoom = this.graphInstance?.zoom?.() ?? 1;
+    for (let index = nodes.length - 1; index >= 0; index--) {
+      const node = nodes[index];
+      if (!predicate(node.id)) continue;
+      const info = this.rs.nodeInfo[node.id];
+      if (!info) continue;
+      const screen = this.graphToScreen(node.x, node.y);
+      if (!screen) continue;
+      const radius = getNodeRadius(
+        info,
+        this.rs.style,
+        this.rs.nodeSizeMultiplier
+      );
+      const hitRadius = Math.max(
+        radius * zoom,
+        (this.minTapSize ?? 0) / 2,
+        8
+      );
+      if (Math.hypot(point.x - screen.x, point.y - screen.y) <= hitRadius) {
+        return node.id;
+      }
+    }
+    return null;
+  }
+
+  private graphToScreen(x: number, y: number): ViewportPoint | null {
+    const graph = this.graphInstance as any;
+    if (typeof graph?.graph2ScreenCoords !== 'function') {
+      return null;
+    }
+    return graph.graph2ScreenCoords(x, y);
+  }
+
+  private pointerPoint(
+    event: PointerEvent,
+    container: HTMLElement
+  ): ViewportPoint {
+    const rect = container.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  private isMovableNode(id: string): boolean {
+    const type = this.rs.nodeInfo[id]?.type;
+    return type != null && type !== 'folder' && type !== 'tag' && type !== 'placeholder';
   }
 
   private _emit(eventName: string, detail: unknown) {

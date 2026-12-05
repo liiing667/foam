@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { Foam } from '@foam/core';
+import { Foam, Logger, URI } from '@foam/core';
 import { FoamWorkspace } from '@foam/core';
 import {
   ResourceRangeTreeItem,
@@ -9,7 +9,11 @@ import {
 import { Resource } from '@foam/core';
 import { FoamGraph } from '@foam/core';
 import { foldForMatching } from '@foam/core';
-import { ContextMemento, toVsCodeUri } from '../../utils/vsc-utils';
+import {
+  ContextMemento,
+  fromVsCodeUri,
+  toVsCodeUri,
+} from '../../utils/vsc-utils';
 import {
   getActiveTabUri,
   onDidChangeActiveTab,
@@ -21,6 +25,23 @@ import {
   pruneEmptyFolders,
 } from '../../utils/tree-views/folder-tree-provider';
 import { instrumentTreeView } from '../../services/telemetry';
+import { moveResource } from '../../services/move-resource';
+import {
+  invalidateWorkspaceFolders,
+  listWorkspaceFolders,
+} from '../../services/workspace-folders';
+
+export const FOAM_RESOURCE_MIME = 'application/vnd.foam.resource';
+
+const dataTransferItem = (value: string): vscode.DataTransferItem => {
+  const Item = (vscode as any).DataTransferItem;
+  return Item
+    ? new Item(value)
+    : ({
+        value,
+        asString: () => Promise.resolve(value),
+      } as unknown as vscode.DataTransferItem);
+};
 
 export default async function activate(
   context: vscode.ExtensionContext,
@@ -30,14 +51,21 @@ export default async function activate(
   const provider = new NotesProvider(
     foam.workspace,
     foam.graph,
-    context.globalState
+    context.globalState,
+    foam
   );
   provider.refresh();
+  const refreshFolders = async () => {
+    provider.setFolders(await listWorkspaceFolders(foam));
+    provider.refresh();
+  };
+  void refreshFolders();
   const treeView = vscode.window.createTreeView<NotesTreeItems>(
     'foam-vscode.notes-explorer',
     {
       treeDataProvider: provider,
       canSelectMany: true,
+      dragAndDropController: provider,
     }
   );
   const revealActiveNoteItem = async () => {
@@ -81,7 +109,11 @@ export default async function activate(
     treeView,
     ...instrumentTreeView(treeView, 'notes-explorer'),
     provider,
+    vscode.workspace.onDidCreateFiles(refreshFolders),
+    vscode.workspace.onDidDeleteFiles(refreshFolders),
+    vscode.workspace.onDidRenameFiles(refreshFolders),
     foam.graph.onDidUpdate(() => {
+      invalidateWorkspaceFolders(foam);
       provider.refresh();
     }),
     vscode.commands.registerCommand(
@@ -171,16 +203,21 @@ export type NotesTreeItems =
 export class NotesProvider extends FolderTreeProvider<
   NotesTreeItems,
   Resource
-> {
+> implements vscode.TreeDragAndDropController<NotesTreeItems> {
   public include: ContextMemento<'all' | 'notes-only'>;
   public showConnections: ContextMemento<'show' | 'hide'>;
   public viewMode: ContextMemento<'hierarchy' | 'flat'>;
   private filterText: string = '';
+  private folders: URI[] = [];
+
+  readonly dragMimeTypes = [FOAM_RESOURCE_MIME, 'text/uri-list'];
+  readonly dropMimeTypes = [FOAM_RESOURCE_MIME, 'text/uri-list'];
 
   constructor(
     private workspace: FoamWorkspace,
     private graph: FoamGraph,
-    private state: vscode.Memento
+    private state: vscode.Memento,
+    private foam?: Foam
   ) {
     super();
     this.include = new ContextMemento<'all' | 'notes-only'>(
@@ -206,6 +243,157 @@ export class NotesProvider extends FolderTreeProvider<
 
   getFilter(): string {
     return this.filterText;
+  }
+
+  setFolders(folders: URI[]) {
+    this.folders = folders;
+  }
+
+  protected getFolderPaths(): string[][] {
+    return this.folders
+      .map(folder => this.uriToPath(folder))
+      .filter(path => path.length > 0);
+  }
+
+  private uriToPath(uri: URI): string[] {
+    return vscode.workspace
+      .asRelativePath(
+        uri.path,
+        vscode.workspace.workspaceFolders?.length > 1
+      )
+      .split('/');
+  }
+
+  private folderUriForPath(path: string[]): URI | undefined {
+    const known = this.folders.find(
+      folder => this.uriToPath(folder).join('/') === path.join('/')
+    );
+    if (known) {
+      return known;
+    }
+    const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
+    if (workspaceFolders.length > 1) {
+      const root = workspaceFolders.find(folder => folder.name === path[0]);
+      return root
+        ? fromVsCodeUri(root.uri).joinPath(...path.slice(1))
+        : undefined;
+    }
+    const root = this.workspace.roots[0];
+    return root?.joinPath(...path);
+  }
+
+  async handleDrag(
+    source: readonly NotesTreeItems[],
+    dataTransfer: vscode.DataTransfer
+  ): Promise<void> {
+    const uris = source
+      .filter(
+        (item): item is ResourceTreeItem => item instanceof ResourceTreeItem
+      )
+      .map(item => item.resource.uri.toString());
+    if (uris.length === 0) {
+      return;
+    }
+    const payload = JSON.stringify(uris);
+    dataTransfer.set(FOAM_RESOURCE_MIME, dataTransferItem(payload));
+    dataTransfer.set(
+      'text/uri-list',
+      dataTransferItem(uris.join('\n'))
+    );
+  }
+
+  async handleDrop(
+    target: NotesTreeItems | undefined,
+    dataTransfer: vscode.DataTransfer,
+    token: vscode.CancellationToken
+  ): Promise<void> {
+    const targetFolder = this.folderForDropTarget(target);
+    if (!targetFolder) {
+      return;
+    }
+    const sources = await this.readDraggedResources(dataTransfer);
+    if (sources.length === 0) {
+      return;
+    }
+
+    const moved: Array<{ source: URI; destination: URI }> = [];
+    try {
+      for (const source of sources) {
+        if (token.isCancellationRequested) {
+          throw new Error('Move cancelled');
+        }
+        const destination = await moveResource(source, targetFolder, {
+          token,
+        });
+        if (!destination.isEqual(source)) {
+          moved.push({ source, destination });
+        }
+      }
+      if (this.foam) {
+        invalidateWorkspaceFolders(this.foam);
+      }
+      this.refresh();
+    } catch (error) {
+      for (const { source, destination } of moved.reverse()) {
+        try {
+          await moveResource(destination, source.getDirectory());
+        } catch (rollbackError) {
+          Logger.error(`Could not roll back move of ${source.path}`, rollbackError);
+        }
+      }
+      vscode.window.showErrorMessage(
+        `Foam couldn't move the note: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+      this.refresh();
+    }
+  }
+
+  private folderForDropTarget(
+    target: NotesTreeItems | undefined
+  ): URI | undefined {
+    if (target instanceof FolderTreeItem) {
+      return this.folderUriForPath(target.node.path);
+    }
+    if (target instanceof ResourceTreeItem) {
+      return target.resource.uri.getDirectory();
+    }
+    return undefined;
+  }
+
+  private async readDraggedResources(
+    dataTransfer: vscode.DataTransfer
+  ): Promise<URI[]> {
+    const item =
+      dataTransfer.get(FOAM_RESOURCE_MIME) ??
+      dataTransfer.get('text/uri-list');
+    if (!item) {
+      return [];
+    }
+    let text: string;
+    try {
+      text = await item.asString();
+    } catch {
+      return [];
+    }
+    if (text.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter(value => typeof value === 'string')
+            .map(value => URI.parse(value, null));
+        }
+      } catch {
+        // fall through to the uri-list form
+      }
+    }
+    return text
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => line && !line.startsWith('#'))
+      .map(line => URI.parse(line, null));
   }
 
   protected postCreateTree(): void {

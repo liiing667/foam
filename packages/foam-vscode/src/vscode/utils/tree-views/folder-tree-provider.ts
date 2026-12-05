@@ -10,6 +10,8 @@ export interface Folder<T> {
     [basename: string]: Folder<T>;
   };
   value?: T;
+  /** True for a folder that exists on disk but holds no value in this tree. */
+  directory?: boolean;
   path: string[];
 }
 
@@ -52,6 +54,14 @@ export abstract class FolderTreeProvider<I, T> extends BaseTreeProvider<I> {
    */
   protected postCreateTree(): void {
     // no-op by default
+  }
+
+  /**
+   * Folder paths to include even when they hold no value. They are relative
+   * path segments, the same shape `valueToPath` returns.
+   */
+  protected getFolderPaths(): string[][] {
+    return [];
   }
 
   getParent(element: I | FolderTreeItem<T>): vscode.ProviderResult<I> {
@@ -121,6 +131,20 @@ export abstract class FolderTreeProvider<I, T> extends BaseTreeProvider<I> {
             };
           }
         }
+        currentNode = currentNode.children[part];
+      });
+    }
+
+    for (const path of this.getFolderPaths()) {
+      let currentNode = root;
+      path.forEach((part, index) => {
+        if (!currentNode.children[part]) {
+          currentNode.children[part] = {
+            children: {},
+            path: path.slice(0, index + 1),
+          };
+        }
+        currentNode.children[part].directory = true;
         currentNode = currentNode.children[part];
       });
     }
@@ -239,7 +263,11 @@ export function pruneEmptyFolders<T>(node: Folder<T>): boolean {
       delete node.children[key];
     }
   }
-  return node.value != null || Object.keys(node.children).length > 0;
+  return (
+    node.value != null ||
+    node.directory === true ||
+    Object.keys(node.children).length > 0
+  );
 }
 
 function sortFolderTreeItems(a: vscode.TreeItem, b: vscode.TreeItem): number {

@@ -175,6 +175,12 @@ export type ExtensionMessage =
 export type WebviewMessage =
   | { type: 'webviewDidLoad' }
   | { type: 'webviewDidSelectNode'; payload: string }
+  // A note node was dropped on a folder node. Node ids are graph ids: a
+  // resource path for the note and `folder:<path>` for the folder.
+  | {
+      type: 'webviewDidMoveNode';
+      payload: { source: string; target: string };
+    }
   | {
       type: 'webviewDidChangeViewState';
       payload: { viewName?: string; state: GraphViewState };

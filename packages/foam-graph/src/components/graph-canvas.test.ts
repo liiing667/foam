@@ -130,6 +130,36 @@ describe('measureGraphViewport', () => {
   });
 });
 
+describe('move drop targets', () => {
+  it('finds a folder under a pointer even when it has no shown children', () => {
+    const folderId = 'folder:/ws/empty';
+    const canvas = makeCanvas([
+      place(
+        {
+          id: folderId,
+          type: 'folder',
+          title: 'empty',
+          properties: { empty: true },
+        },
+        40,
+        40
+      ),
+    ]);
+    (canvas as any).graphInstance = {
+      zoom: () => 1,
+      graph2ScreenCoords: (x: number, y: number) => ({ x, y }),
+    };
+    (canvas as any).rs.data.nodes = [{ id: folderId }];
+
+    expect(
+      (canvas as any).findNodeAtPoint(
+        { x: 40, y: 40 },
+        (id: string) => id === folderId
+      )
+    ).toBe(folderId);
+  });
+});
+
 describe('computeLabelFontSize', () => {
   it('keeps label font size independent from graph zoom', () => {
     expect(computeLabelFontSize(12, 1)).toBe(12);

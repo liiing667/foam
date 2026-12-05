@@ -318,6 +318,8 @@ export class FoamGraph extends LitElement {
         @canvas-node-hover=${(e: CustomEvent) => (this.hoverNodeId = e.detail)}
         @canvas-background-click=${(e: CustomEvent) =>
           this._onCanvasBackgroundClick(e.detail)}
+        @canvas-node-move=${(e: CustomEvent) =>
+          this._onCanvasNodeMove(e.detail)}
       ></foam-graph-canvas>
       ${this.showControls
         ? html`<foam-control-panel
@@ -515,6 +517,27 @@ export class FoamGraph extends LitElement {
     this.dispatchEvent(
       new CustomEvent('node-click', {
         detail: detail.nodeId,
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  private _onCanvasNodeMove(detail: { source: string; target: string }) {
+    const source = this.graphModel?.nodeInfo[detail.source];
+    const target = this.graphModel?.nodeInfo[detail.target];
+    if (
+      !source ||
+      source.type === 'folder' ||
+      source.type === 'tag' ||
+      source.type === 'placeholder' ||
+      target?.type !== 'folder'
+    ) {
+      return;
+    }
+    this.dispatchEvent(
+      new CustomEvent('node-move', {
+        detail,
         bubbles: true,
         composed: true,
       })
