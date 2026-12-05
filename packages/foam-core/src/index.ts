@@ -123,6 +123,42 @@ export type {
 export { prepareDailyNote } from './templates/daily-note-creation';
 export type { DailyNoteCreation } from './templates/daily-note-creation';
 
+// Recoverable missing-date backfill ledger and orchestration.
+export {
+  MISSING_DATE_PLAN_VERSION,
+  MISSING_DATE_PLAN_ID,
+  MISSING_DATE_PLAN_DIRECTORY,
+  MISSING_DATE_PLAN_FILENAME,
+  getMissingDatePlanUri,
+  enumerateCalendarDates,
+  createMissingDatePlan,
+  mergeMissingDateRange,
+  reconcileMissingDatePlan,
+  pendingMissingDateItems,
+  summarizeMissingDatePlan,
+  buildMissingDateCalendar,
+} from './daily-note/missing-date-plan';
+export type {
+  MissingDateItemStatus,
+  MissingDatePlanItem,
+  MissingDatePlan,
+  DateFileObservation,
+  MissingDateTransition,
+  ReconcileMissingDatePlanResult,
+  MissingDatePlanSummary,
+  MissingDateCalendarEntry,
+} from './daily-note/missing-date-plan';
+export { recoverMissingDailyDates } from './daily-note/missing-date-recovery';
+export type {
+  MissingDatePlanStore,
+  MissingDateFileGateway,
+  MissingDateNoteResolver,
+  MissingDateRecoveryOutcome,
+  MissingDateRecoveryItemResult,
+  MissingDateRecoveryReport,
+  RecoverMissingDailyDatesOptions,
+} from './daily-note/missing-date-recovery';
+
 // Query
 export type {
   QueryFilter,

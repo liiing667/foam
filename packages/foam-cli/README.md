@@ -147,6 +147,7 @@ foam daily                             # today's note
 foam daily --date 2025-01-15
 foam daily --create                    # create if it doesn't exist
 foam daily --path-only                 # print resolved path only (for scripting)
+foam daily recover --from 2026-12-03 --to 2026-12-05  # resumable gap backfill
 ```
 
 ### `tag`

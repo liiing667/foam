@@ -43,7 +43,7 @@ Commands:
   outline     Show the heading structure of a note
   links       Show links to/from a note (alias: connections)
   graph       Export the workspace link graph as JSON
-  daily       Show or create the daily note for a date
+  daily       Show or create a daily note; "daily recover" backfills a gap
   tag         List, rename, or search tags
   grep        Search note content (grep-style, no graph needed)
   search      Search by title, alias, tag, or frontmatter property

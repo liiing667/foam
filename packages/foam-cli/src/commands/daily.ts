@@ -1,15 +1,6 @@
 import path from 'node:path';
 
-import {
-  Config,
-  FoamError,
-  IFoamConfig,
-  URI,
-  asAbsoluteUri,
-  getDailyNoteTemplateCandidateUris,
-  getTemplatesDir,
-} from '@foam/core';
-import { resolveDailyNote } from '@foam/core/scripting';
+import { Config, FoamError, type URI } from '@foam/core';
 import { loadWorkspaceFromDirectory } from '../support/filesystem';
 import {
   parseArgs,
@@ -20,6 +11,12 @@ import {
 import type { CliLogger, Format } from '../support/types';
 import type { CommandRunResult } from '../support/with-telemetry';
 import { dim, path as pathColor, success } from '../support/colors';
+import { parseDateArg } from './daily-date';
+import { resolveDailyNoteFile, type DailyNote } from './daily-note-resolver';
+import { runDailyRecoveryCommand } from './daily-recovery';
+
+// Kept as the public parser used by existing daily command tests/imports.
+export { parseDateArg };
 
 // ─── Help ─────────────────────────────────────────────────────────────────────
 
@@ -37,64 +34,12 @@ Options:
   --workspace <dir>    Workspace root (default: FOAM_WORKSPACE env var, then cwd)
   --format <fmt>       text (default) or json
   --help               Show this help
+
+Run "foam daily recover --help" to backfill a missing date interval with a
+resumable plan.
 `;
 
 // ─── Domain ───────────────────────────────────────────────────────────────────
-
-export function parseDateArg(dateStr: string | undefined): Date {
-  if (!dateStr) return new Date();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    throw new Error(`Invalid date "${dateStr}". Expected YYYY-MM-DD.`);
-  }
-  const d = new Date(dateStr + 'T00:00:00'); // local midnight
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const roundtrip = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  if (roundtrip !== dateStr) {
-    throw new Error(`Invalid date "${dateStr}" (did you mean ${roundtrip}?). Expected YYYY-MM-DD.`);
-  }
-  return d;
-}
-
-export interface DailyNote {
-  uri: URI;
-  /** What a new note would contain. */
-  content: string;
-  /** The daily-note template; `undefined` when the workspace has none. */
-  templateUri?: URI;
-}
-
-/**
- * Resolve the daily note the way desktop Foam does: the template's
- * `filepath` when it has one, otherwise `journal/YYYY-MM-DD.md`. Refuses while
- * `foam.openDailyNote.*` settings Foam no longer reads would have placed it.
- */
-export async function resolveDailyNoteFile(
-  date: Date,
-  rootUri: URI,
-  foam: Awaited<ReturnType<typeof loadWorkspaceFromDirectory>>['foam'],
-  dataStore: Awaited<ReturnType<typeof loadWorkspaceFromDirectory>>['dataStore'],
-  config: IFoamConfig,
-  isTrusted: boolean
-): Promise<DailyNote> {
-  let templateUri: URI | undefined;
-  for (const candidate of getDailyNoteTemplateCandidateUris(getTemplatesDir(rootUri))) {
-    if ((await dataStore.read(candidate)) !== null) {
-      templateUri = candidate;
-      break;
-    }
-  }
-
-  const note = await resolveDailyNote(
-    date,
-    templateUri,
-    foam,
-    async uri => (await dataStore.read(uri)) ?? '',
-    config.getLegacyDailyNoteSettings(),
-    { locale: config.getDateLocale(), isTrusted }
-  );
-  const noteUri = asAbsoluteUri(note.filepath, foam.workspace.roots);
-  return { uri: noteUri, content: note.content, templateUri };
-}
 
 // ─── Command runner ───────────────────────────────────────────────────────────
 
@@ -102,6 +47,10 @@ export async function runDailyCommand(
   argv: string[],
   logger: CliLogger
 ): Promise<CommandRunResult> {
+  if (argv[0] === 'recover') {
+    return runDailyRecoveryCommand(argv.slice(1), logger);
+  }
+
   const parsed = parseArgs(argv);
 
   if (getFlag(parsed, 'help') || argv[0] === '--help' || argv[0] === '-h') {
@@ -179,7 +128,13 @@ export async function runDailyCommand(
 
   if (pathOnly) {
     logger.info(notePath);
-    return { exitCode: 0, telemetryProperties: buildTelemetryProperties(wroteFile, note.templateUri) };
+    return {
+      exitCode: 0,
+      telemetryProperties: buildTelemetryProperties(
+        wroteFile,
+        note.templateUri
+      ),
+    };
   }
 
   if (format === 'json') {
@@ -189,7 +144,10 @@ export async function runDailyCommand(
     logger.info(`${pathColor(relPath)}  ${status}`);
   }
 
-  return { exitCode: 0, telemetryProperties: buildTelemetryProperties(wroteFile, note.templateUri) };
+  return {
+    exitCode: 0,
+    telemetryProperties: buildTelemetryProperties(wroteFile, note.templateUri),
+  };
 }
 
 /**

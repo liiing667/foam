@@ -18,6 +18,7 @@ import {
 } from '@foam/core';
 import { readFoamConfig } from './config';
 import { GlobMatcher } from './glob-matcher';
+import { writeFileAtomic } from './atomic-file';
 
 const DEFAULT_EXCLUDED_DIR_NAMES = new Set([
   '.astro',
@@ -66,6 +67,12 @@ export class NodeFileDataStore implements IDataStore {
     const fsPath = await this.resolveInsideWorkspace(uri);
     await fs.mkdir(path.dirname(fsPath), { recursive: true });
     await fs.writeFile(fsPath, content, 'utf8');
+  }
+
+  /** Publishes a complete file with a temp file and atomic rename. */
+  async writeAtomic(uri: URI, content: string): Promise<void> {
+    const fsPath = await this.resolveInsideWorkspace(uri);
+    await writeFileAtomic(fsPath, content);
   }
 
   async delete(uri: URI): Promise<void> {

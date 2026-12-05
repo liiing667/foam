@@ -65,4 +65,16 @@ foam daily --create --trust
 
 Only add `--trust` if you wrote the template yourself, or trust whoever did.
 
+## Recover a missing date interval
+
+After several days offline, backfill every calendar day in an inclusive interval with a resumable plan:
+
+```bash
+foam daily recover --from 2026-12-03 --to 2026-12-05
+```
+
+The command writes the plan to `.foam/recovery/missing-daily-notes.json` before creating notes. Each note is published with a temporary file and atomic rename, and the plan records the verified file hash. If the process is stopped or restarted, run the same command again: complete files are recognized as commit markers and only unfinished dates are processed.
+
+Dates that already have a note are preserved, including notes you edited. A committed note whose hash later changes is also marked `preserved` and is never overwritten. Use `--format json` for the plan, per-date results, and calendar projection. `--plan <path>` chooses another ledger path, and `--trust` allows a JavaScript daily template.
+
 [templates]: ../../features/templates.md 'Note Templates'

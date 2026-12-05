@@ -30,7 +30,7 @@ Commands only change files inside the workspace. If a path leads outside it, for
 
 | Command     | Description                                       |
 | ----------- | ------------------------------------------------- |
-| [[daily]]   | Show or create the daily note for a date          |
+| [[daily]]   | Show/create daily notes and recover a missing gap |
 | [[grep]]    | Search note content by pattern                    |
 | [[links]]   | Show links to and from a note                     |
 | [[lint]]    | Check notes for issues                            |
